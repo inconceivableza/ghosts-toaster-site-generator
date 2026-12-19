@@ -8,13 +8,26 @@ Enhanced with real-time content transformation capabilities to replace URLs duri
 
 import re
 import mimetypes
+import urllib.parse
 from wpull.application.hook import Actions
 from wpull.application.plugin import WpullPlugin, PluginFunctions, hook, event
 from wpull.protocol.abstract.request import BaseResponse
 from wpull.pipeline.session import ItemSession
 import wpull
+import wpull.path
 import logging
 import os
+
+_wpull_url_to_dir_parts = wpull.path.url_to_dir_parts
+
+def url_to_dir_parts(url, *args, **kwargs):
+    """Return the directories wpull saves a URL in, ignoring its query.
+
+    wpull 5.0.3 checks whether the whole URL ends in a slash, so it saves /about/?ref=x as index.html?ref=x in the
+    parent directory, and removeQueryStringsHelper then renames that over the parent's own page.
+    The query is still sent to Ghost, and is still part of the file name until removeQueryStringsHelper removes it."""
+    path_url = urllib.parse.urlunsplit(urllib.parse.urlsplit(url)._replace(query='', fragment=''))
+    return _wpull_url_to_dir_parts(path_url, *args, **kwargs)
 
 class GhostDomainsPlugin(WpullPlugin):
     logger = logging.getLogger('wpull.plugin.ghost_domains') # this has to start with wpull or the logging will be filtered
@@ -40,6 +53,8 @@ class GhostDomainsPlugin(WpullPlugin):
 
     def activate(self):
         super().activate()
+        # PathNamer looks this up in its module each time it names a file
+        wpull.path.url_to_dir_parts = url_to_dir_parts
         if not self.SOURCE_DOMAIN:
             self.logger.warn(f"Did not find SOURCE_DOMAIN in environment; will not remap ghost production urls")
         if not self.PRODUCTION_DOMAIN:

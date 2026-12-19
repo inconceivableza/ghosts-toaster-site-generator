@@ -53,6 +53,18 @@ describe('removeQueryStringsHelper', () => {
     );
   });
 
+  it('should move a page saved beside its own directory into that directory', () => {
+    fs.readdirSync
+      .mockReturnValueOnce(['about', 'about?ref=x'])
+      .mockReturnValueOnce(['index.html']);
+    fs.lstatSync.mockImplementation((file) => ({ isDirectory: () => file === '/static/about' }));
+
+    removeQueryStringsHelper('/static');
+
+    expect(fs.renameSync).toHaveBeenCalledTimes(1);
+    expect(fs.renameSync).toHaveBeenCalledWith('/static/about?ref=x', '/static/about/index.html');
+  });
+
   it('should support custom match and replace patterns', () => {
     fs.readdirSync.mockReturnValue(['file.min.js', 'file.js']);
     fs.lstatSync.mockReturnValue({ isDirectory: () => false });

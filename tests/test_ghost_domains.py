@@ -10,9 +10,19 @@ import types
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
 
 PLUGIN_PATH = Path(__file__).resolve().parent.parent / 'ghost_domains.py'
 SOURCE = 'https://ghost.example.com'
+
+
+def wpull_url_to_dir_parts(url, include_protocol=False, include_hostname=False, alt_char=False):
+    """The directory handling of wpull 5.0.3, including its mistake with queries"""
+    parts = [urlsplit(url).hostname] if include_hostname else []
+    parts.extend(part for part in urlsplit(url).path.split('/') if part)
+    if not url.endswith('/') and parts:
+        parts.pop()
+    return parts
 
 
 def load_plugin_module(production_domain='https://example.com', alt_domains=''):
@@ -25,8 +35,10 @@ def load_plugin_module(production_domain='https://example.com', alt_domains=''):
     def passthrough_decorator(*_args):
         return lambda func: func
 
+    wpull_path = module('wpull.path', url_to_dir_parts=wpull_url_to_dir_parts)
     stubs = {
-        'wpull': module('wpull', url=mock.Mock(), pipeline=mock.Mock()),
+        'wpull': module('wpull', url=mock.Mock(), pipeline=mock.Mock(), path=wpull_path),
+        'wpull.path': wpull_path,
         'wpull.application': module('wpull.application'),
         'wpull.application.hook': module('wpull.application.hook', Actions=mock.Mock()),
         'wpull.application.plugin': module(
@@ -147,6 +159,26 @@ class HtmlTransformTest(unittest.TestCase):
         ):
             with self.subTest(html=html):
                 self.assertEqual(self.transform(html), html)
+
+
+class DirectoryPartsTest(unittest.TestCase):
+    def test_query_does_not_change_the_directory(self):
+        url_to_dir_parts = load_plugin_module().url_to_dir_parts
+        for url, expected in (
+            ('/privacy/', ['privacy']),
+            ('/privacy/?ref=x', ['privacy']),
+            ('/tag/news/?ref=x', ['tag', 'news']),
+            ('/?ref=x', []),
+            ('/privacy?ref=x', []),
+            ('/assets/built/screen.css?v=1', ['assets', 'built']),
+            ('/assets/built/screen.css?from=/a/', ['assets', 'built']),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(url_to_dir_parts(SOURCE + url), expected)
+
+    def test_other_arguments_are_passed_on(self):
+        self.assertEqual(load_plugin_module().url_to_dir_parts(f'{SOURCE}/a/?ref=x', include_hostname=True),
+                         ['ghost.example.com', 'a'])
 
 
 if __name__ == '__main__':
