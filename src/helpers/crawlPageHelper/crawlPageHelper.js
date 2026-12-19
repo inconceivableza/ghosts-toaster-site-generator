@@ -24,6 +24,28 @@ const saveAsReferer = () => {
   return '--trust-server-names ';
 };
 
+// Exit statuses that wget and wpull share
+const NETWORK_FAILURE = 4;
+const SERVER_ERROR = 8;
+
+/**
+ * Decides what the exit status of a crawl means. A crash makes the process end with an error, but
+ * the rest of the generation still runs, so that the files already there are left in a usable state.
+ */
+const reportCrawlStatus = (status) => {
+  // The server answered with an error for some url, which is normal: /404 always does
+  if (status === SERVER_ERROR) return;
+
+  if (status >= NETWORK_FAILURE && status < SERVER_ERROR) {
+    // This is also the status if every retry succeeded; generateStaticSite checks the home page
+    console.warn(`Warning: ${OPTIONS.MIRROR_COMMAND} had network errors (exit status ${status}); some files may not be up to date`);
+    return;
+  }
+
+  console.error(`Error: ${OPTIONS.MIRROR_COMMAND} failed (${status == null ? 'it was killed or could not be run' : `exit status ${status}`})`);
+  process.exitCode = 1;
+};
+
 const crawlPageHelper = (url) => {
   if (crawlHistory.has(url)) {
     return;
@@ -81,6 +103,7 @@ const crawlPageHelper = (url) => {
 	      process.exit(1);
 	    }
 	}
+    reportCrawlStatus(execSyncError.status);
   }
 };
 

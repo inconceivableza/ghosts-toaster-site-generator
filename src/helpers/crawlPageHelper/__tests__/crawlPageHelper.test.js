@@ -101,6 +101,7 @@ describe('crawlPageHelper', () => {
   it('should log error and continue when execSync throws with stdout', () => {
     const mockError = new Error('wget failed');
     mockError.stdout = 'some stdout output';
+    mockError.status = 8;
     mockExecSync
       .mockReturnValueOnce(Buffer.from('')) // contentOnError help check
       .mockImplementationOnce(() => { throw mockError; }); // actual wget call
@@ -111,17 +112,47 @@ describe('crawlPageHelper', () => {
     consoleSpy.mockRestore();
   });
 
-  it('should silently swallow errors without stdout', () => {
-    const mockError = new Error('wget failed');
-    // no .stdout property
-    mockExecSync
-      .mockReturnValueOnce(Buffer.from('')) // contentOnError help check
-      .mockImplementationOnce(() => { throw mockError; }); // actual wget call
+  describe('exit status of the crawl', () => {
+    let consoleError;
+    let consoleWarn;
 
-    const consoleSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
-    expect(() => crawlPageHelper('http://localhost:2368/post')).not.toThrow();
-    expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('ERROR'));
-    consoleSpy.mockRestore();
+    const crawlWithStatus = (status) => {
+      mockExecSync
+        .mockReturnValueOnce(Buffer.from('')) // contentOnError help check
+        .mockImplementationOnce(() => { throw Object.assign(new Error('failed'), { status, stdout: null }); });
+      crawlPageHelper('http://localhost:2368/post');
+    };
+
+    beforeEach(() => {
+      process.exitCode = undefined;
+      consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+      consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      process.exitCode = undefined;
+      consoleError.mockRestore();
+      consoleWarn.mockRestore();
+    });
+
+    it('should accept server errors such as 404', () => {
+      crawlWithStatus(8);
+      expect(process.exitCode).toBeUndefined();
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(consoleWarn).not.toHaveBeenCalled();
+    });
+
+    it.each([4, 5, 6, 7])('should only warn about network errors (%s)', (status) => {
+      crawlWithStatus(status);
+      expect(process.exitCode).toBeUndefined();
+      expect(consoleWarn).toHaveBeenCalledWith(expect.stringContaining(`${status}`));
+    });
+
+    it.each([1, 2, 3, 127, null])('should end with an error if the crawler fails (%s)', (status) => {
+      crawlWithStatus(status);
+      expect(process.exitCode).toBe(1);
+      expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('wget failed'));
+    });
   });
 
   it('should call process.exit(1) when failOnError is set and error has stdout', () => {
@@ -129,6 +160,7 @@ describe('crawlPageHelper', () => {
     mockExecSync = jest.fn();
     const mockError = new Error('wget failed');
     mockError.stdout = 'some output';
+    mockError.status = 8;
     mockExecSync
       .mockReturnValueOnce(Buffer.from(''))
       .mockImplementationOnce(() => { throw mockError; });

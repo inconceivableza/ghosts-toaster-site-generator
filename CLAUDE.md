@@ -115,6 +115,10 @@ This fork is specifically designed to work within the Ghosts-Toaster Docker envi
 4. **File Cleanup**: Removes query strings and normalizes file names
 5. **404 Page**: Creates proper 404.html from Ghost's 404 page
 
+## Exit Status
+
+`gssg` ends with an error if the crawler crashes or the home page can't be fetched, but still processes the files already there. Server errors such as 404s are normal, and network errors only give a warning, as wpull reports them even if a retry succeeded.
+
 ## Testing
 
 The project uses Jest for testing with coverage reporting. Tests focus on:

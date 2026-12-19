@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const mkdirp = require('mkdirp');
 const { argv } = require('yargs');
@@ -8,6 +9,13 @@ const removeQueryStringsHelper = require('../helpers/removeQueryStringsHelper');
 const responsiveImagesHelper = require('../helpers/responsiveImagesHelper/responsiveImagesHelper');
 const replaceUrlHelper = require('../helpers/replaceUrlHelper');
 const OPTIONS = require('../constants/OPTIONS');
+
+/**
+ * The time a file was last written, whatever modification time it was given, or null if there is none
+ */
+const getWrittenTime = (filePath) => (
+  fs.existsSync(filePath) ? fs.statSync(filePath).ctimeMs : null
+);
 
 const generateStaticSite = async () => {
   const absoluteStaticPath = path.resolve(
@@ -43,7 +51,13 @@ const generateStaticSite = async () => {
     if(OPTIONS.SOURCE_DOMAIN.startsWith("http://127.0.0.1")){
     	console.warn("\x1b[33m%s\x1b[0m", "[WARNING]: You specified \"127.0.0.1\" as the host for your site, but the ghost default host is \"localhost\". If your \"--domain\" does not exactly match the value of \"url\" in your ghost \"config.development.json\" or \"config.json\", gssg will fail!")
     }
+    const homePagePath = path.join(absoluteStaticPath, 'index.html');
+    const homePageWrittenBefore = getWrittenTime(homePagePath);
     urls.forEach(fetchUrlHelper);
+    if (getWrittenTime(homePagePath) === homePageWrittenBefore) {
+      console.error(`Error: the home page could not be fetched from ${OPTIONS.FETCH_DOMAIN}`);
+      process.exitCode = 1;
+    }
 
     /**
      * Copy the 404 page to 404.html
@@ -73,7 +87,11 @@ const generateStaticSite = async () => {
     }
 
     console.log(`Domain: ${OPTIONS.SOURCE_DOMAIN}`);
-    console.log(`Static site generated at: ${absoluteStaticPath}`);
+    if (process.exitCode) {
+      console.error(`Error: the static site was NOT generated correctly at: ${absoluteStaticPath}`);
+    } else {
+      console.log(`Static site generated at: ${absoluteStaticPath}`);
+    }
     console.timeEnd('Site generated in');
 
     if (argv.preview) {
