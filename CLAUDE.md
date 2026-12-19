@@ -36,6 +36,9 @@ npm run lint
 # Run tests with coverage
 npm run test
 
+# Run the wpull plugin tests (wpull itself is not needed)
+python3 -m unittest discover -s tests
+
 # Preview generated static site locally
 npm run preview
 ```

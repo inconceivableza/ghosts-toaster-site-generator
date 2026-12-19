@@ -362,6 +362,8 @@ class GhostDomainsPlugin(WpullPlugin):
                 # this rewrites the saved data
                 item_session.response.body.file.seek(0)
                 item_session.response.body.file.write(transformed_content)
+                # the new content may be shorter: drop what remains of the original
+                item_session.response.body.file.truncate()
                 item_session.response.body._content_data = transformed_content
                 self.logger.info(f'Real-time transformation applied to {item_session.request.url}')
 
