@@ -33,7 +33,9 @@ class GhostDomainsPlugin(WpullPlugin):
             self.source_domain_without_protocol = re.sub(r'^https?://', '', self.SOURCE_DOMAIN)
             self.production_domain_without_protocol = re.sub(r'^https?://', '', self.PRODUCTION_DOMAIN)
         self.source_domains = [re.sub(r'^https?://', '', source_domain) for source_domain in self.SOURCE_DOMAINS]
-        self.source_domain_searches = [rf'(https?:)?//{self._escape_regex(source_domain)}' for source_domain in self.SOURCE_DOMAINS]
+        # Matches any source domain with any or no protocol, but not a longer host name that merely starts with one
+        source_hosts = '|'.join(self._escape_regex(source_domain) for source_domain in self.source_domains)
+        self.source_domain_search = re.compile(rf'(?:https?:)?//(?:{source_hosts})(?![\w-]|[.:]\w)', re.IGNORECASE)
         self.fetch_domain = self.FETCH_DOMAIN or self.SOURCE_DOMAIN
 
     def activate(self):
@@ -56,31 +58,27 @@ class GhostDomainsPlugin(WpullPlugin):
         """Escapes special regex characters in a string"""
         return re.escape(string)
 
+    def _replace_source_with_production(self, text):
+        """Replace every source domain in text with PRODUCTION_DOMAIN"""
+        return self.source_domain_search.sub(lambda match: self.PRODUCTION_DOMAIN, text)
+
     def _transform_html_content(self, content):
         """Transform HTML content to replace URLs in various contexts"""
         if not self.SOURCE_DOMAIN or not self.PRODUCTION_DOMAIN:
             return content
-        for source_domain_search in self.source_domain_searches:
-            # Replace canonical URLs
-            content = re.sub(
-                rf'(<link[^>]+rel=["\']canonical["\'][^>]+href=["\'])(.*?)({source_domain_search})(.*?)(["\'][^>]*>)',
-                rf'\1\2{self.PRODUCTION_DOMAIN}\4\5',
-                content, flags=re.IGNORECASE
-            )
+        # Links and metadata read by other sites need absolute production URLs:
+        # canonical and RSS/Atom feed links, Open Graph and Twitter Card tags, and JSON-LD structured data
+        def replace_whole_match(match):
+            return self._replace_source_with_production(match.group(0))
 
-            # Replace Open Graph URLs
-            content = re.sub(
-                rf'(<meta[^>]+property=["\']og:[^"\']*["\'][^>]+content=["\'])(.*?)({source_domain_search})(.*?)(["\'][^>]*>)',
-                rf'\1\2{self.PRODUCTION_DOMAIN}\4\5',
-                content, flags=re.IGNORECASE
-            )
-
-            # Replace Twitter Card URLs
-            content = re.sub(
-                rf'(<meta[^>]+name=["\']twitter:[^"\']*["\'][^>]+content=["\'])(.*?)({source_domain_search})(.*?)(["\'][^>]*>)',
-                rf'\1\2{self.PRODUCTION_DOMAIN}\4\5',
-                content, flags=re.IGNORECASE
-            )
+        for absolute_url_pattern in (
+            r'<link\b[^>]*\srel=["\']canonical["\'][^>]*>',
+            r'<link\b[^>]*\stype=["\']application/(?:rss|atom)\+xml["\'][^>]*>',
+            r'<meta\b[^>]*\sproperty=["\']og:[^>]*>',
+            r'<meta\b[^>]*\sname=["\']twitter:[^>]*>',
+            r'<script\b[^>]*\stype=["\']application/ld\+json["\'][^>]*>.*?</script>',
+        ):
+            content = re.sub(absolute_url_pattern, replace_whole_match, content, flags=re.IGNORECASE | re.DOTALL)
 
         # Replace srcset attributes with root-relative paths
         def replace_srcset(match):
@@ -99,21 +97,6 @@ class GhostDomainsPlugin(WpullPlugin):
 
         content = re.sub(r'srcset=["\']([^"\']+)["\']', replace_srcset, content, flags=re.IGNORECASE)
         content = re.sub(r'data-srcset=["\']([^"\']+)["\']', replace_srcset, content, flags=re.IGNORECASE)
-
-        for source_domain_search in self.source_domain_searches:
-            # Replace JSON-LD structured data URLs
-            content = re.sub(
-                rf'(<script[^>]*type=["\']application/ld\+json["\'][^>]*>[^<]*)({source_domain_search})([^<]*</script>)',
-                rf'\1{self.PRODUCTION_DOMAIN}\3',
-                content, flags=re.IGNORECASE
-            )
-
-            # Replace RSS/Atom feed links
-            content = re.sub(
-                rf'(<link[^>]+type=["\']application/(?:rss|atom)\+xml["\'][^>]+href=["\'])(.*?)({source_domain_search})(.*?)(["\'][^>]*>)',
-                rf'\1\2{self.PRODUCTION_DOMAIN}\4\5',
-                content, flags=re.IGNORECASE
-            )
 
         # Replace protocol-relative URLs (only those that actually start with //)
         for source_domain in self.source_domains:

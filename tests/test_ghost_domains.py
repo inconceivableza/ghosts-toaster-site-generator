@@ -15,7 +15,7 @@ PLUGIN_PATH = Path(__file__).resolve().parent.parent / 'ghost_domains.py'
 SOURCE = 'https://ghost.example.com'
 
 
-def load_plugin_module(production_domain):
+def load_plugin_module(production_domain='https://example.com', alt_domains=''):
     """Load ghost_domains.py with stubbed wpull modules and the given domain configuration"""
     def module(name, **attrs):
         stub = types.ModuleType(name)
@@ -38,7 +38,7 @@ def load_plugin_module(production_domain):
         'wpull.pipeline': module('wpull.pipeline'),
         'wpull.pipeline.session': module('wpull.pipeline.session', ItemSession=object),
     }
-    env = {'SOURCE_DOMAIN': SOURCE, 'PRODUCTION_DOMAIN': production_domain, 'ALT_DOMAINS': '', 'FETCH_DOMAIN': ''}
+    env = {'SOURCE_DOMAIN': SOURCE, 'PRODUCTION_DOMAIN': production_domain, 'ALT_DOMAINS': alt_domains, 'FETCH_DOMAIN': ''}
     spec = importlib.util.spec_from_file_location('ghost_domains', PLUGIN_PATH)
     plugin_module = importlib.util.module_from_spec(spec)
     with mock.patch.dict(sys.modules, stubs), mock.patch.dict(os.environ, env):
@@ -106,6 +106,47 @@ class RewriteSavedFileTest(unittest.TestCase):
     def test_unchanged_content_is_left_alone(self):
         original = b'<html><body>No links</body></html>'
         self.check(original, original, 'text/html')
+
+
+class HtmlTransformTest(unittest.TestCase):
+    def transform(self, html, **kwargs):
+        return load_plugin_module(**kwargs).GhostDomainsPlugin()._transform_html_content(html)
+
+    def test_absolute_url_tags_use_production(self):
+        for template in (
+            '<link rel="canonical" href="{}/about/">',
+            '<link href="{}/about/" rel="canonical">',
+            '<link rel="canonical" href="{}">',
+            '<link rel="alternate" type="application/rss+xml" title="It\'s a feed" href="{}/rss/">',
+            '<meta property="og:url" content="{}/about/">',
+            '<meta property="og:image" content="{}/content/images/a.png">',
+            '<meta name="twitter:image" content="{}/content/images/a.png">',
+            '<meta property="og:description" content="It\'s at {}. Go there">',
+        ):
+            for source in (SOURCE, 'http://ghost.example.com', '//ghost.example.com'):
+                with self.subTest(template=template, source=source):
+                    self.assertEqual(self.transform(template.format(source)), template.format('https://example.com'))
+
+    def test_every_json_ld_url_is_replaced(self):
+        template = ('<script type="application/ld+json">\n{{"url": "{0}/a/",\n "logo": {{"url": "{0}/b.png"}},\n'
+                    ' "mainEntityOfPage": "{0}/a/"}}\n</script>')
+        self.assertEqual(self.transform(template.format(SOURCE)), template.format('https://example.com'))
+
+    def test_alt_domain(self):
+        self.assertEqual(
+            self.transform('<link rel="canonical" href="https://old.example.org/a/">', alt_domains='https://old.example.org'),
+            '<link rel="canonical" href="https://example.com/a/">')
+
+    def test_other_content_is_left_alone(self):
+        for html in (
+            f'<a href="{SOURCE}/about/">About</a>',
+            f'<script>const a = "{SOURCE}/a";</script>',
+            '<link rel="canonical" href="https://ghost.example.com.au/a/">',
+            '<link rel="canonical" href="https://other.example.net/a/">',
+            f'<link rel="canonical" href="https://other.example.net/a/"><a href="{SOURCE}/b/">b</a>',
+        ):
+            with self.subTest(html=html):
+                self.assertEqual(self.transform(html), html)
 
 
 if __name__ == '__main__':
